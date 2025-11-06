@@ -1,0 +1,88 @@
+services:
+  # PostgreSQL
+  postgres:
+    image: postgres:15
+    container_name: lab2_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB:  bigdata_lab2
+    ports:
+      - "15432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./data:/data
+      - ./ddl:/ddl
+    networks:
+      - spark_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bigdata_lab2"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    command: >
+      bash -c "
+        docker-entrypoint.sh postgres &
+        sleep 20 &&
+        until pg_isready -h localhost -U postgres -d bigdata_lab2; do sleep 1; done &&
+        psql -h localhost -U postgres -d bigdata_lab2 -f /ddl/00_create_and_import_mock_data.sql &&
+        psql -h localhost -U postgres -d bigdata_lab2 -f /ddl/01_create_tables.sql
+        wait
+      "
+
+  # Apache Spark Master
+  spark-master:
+    build:
+      context: .
+      dockerfile: ./spark/Dockerfile
+    container_name: spark-master
+    environment:
+      - SPARK_MODE=master
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_NO_DAEMONIZE=no
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./jars:/opt/spark/jars
+    depends_on:
+      - postgres
+    networks:
+      - spark_network
+
+  # Apache Spark Worker
+  spark-worker:
+    build:
+      context: .
+      dockerfile: ./spark/Dockerfile
+    container_name: spark-worker
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_NO_DAEMONIZE=yes
+    depends_on:
+      - spark-master
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./jars:/opt/spark/jars
+    networks:
+      - spark_network
+
+  # ClickHouse
+  clickhouse:
+    image: yandex/clickhouse-server:latest
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    networks:
+      - spark_network
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+
+networks:
+  spark_network:
+    driver: bridge
